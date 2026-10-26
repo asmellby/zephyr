@@ -10,6 +10,9 @@ flash: 3200
 toolchain:
   - zephyr
   - gnuarmemb
+simulation:
+  - name: vara
+    exec: vara
 supported:
   - adc
   - comparator

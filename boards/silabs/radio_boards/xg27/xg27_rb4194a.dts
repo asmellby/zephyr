@@ -272,6 +272,10 @@
 	status = "okay";
 };
 
+&gpcrc {
+	status = "okay";
+};
+
 &trng {
 	status = "okay";
 };

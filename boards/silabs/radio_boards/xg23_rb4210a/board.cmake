@@ -8,3 +8,5 @@ include(${ZEPHYR_BASE}/boards/common/openocd.board.cmake)
 
 board_runner_args(silabs_commander "--device=EFR32ZG23B020F512IM48")
 include(${ZEPHYR_BASE}/boards/common/silabs_commander.board.cmake)
+
+include(${ZEPHYR_BASE}/boards/common/vara.board.cmake)
