@@ -334,21 +334,14 @@ static void dma_silabs_irq_handler(const struct device *dev, uint32_t id)
 
 		if ((pending & error_mask) && (error_chnum == chnum)) {
 			sl_hal_ldma_clear_interrupts(config->ldma, error_mask);
+			atomic_clear(&chan->busy);
 			if (chan->error_cb) {
 				chan->error_cb(dev, chan->user_data, chnum, -EIO);
 			}
-			atomic_clear(&chan->busy);
 		} else if (pending & BIT(chnum)) {
-			sl_hal_ldma_clear_interrupts(config->ldma, BIT(chnum));
+			bool relinked = false;
 
-			/* Is it only an interrupt for the end of a descriptor and not a complete
-			 * transfer.
-			 */
-			if (chan->complete_callback_en) {
-				status = DMA_STATUS_BLOCK;
-			} else {
-				atomic_clear(&chan->busy);
-			}
+			sl_hal_ldma_clear_interrupts(config->ldma, BIT(chnum));
 
 			/*
 			 * In the case that the transfer is done but we have append a new
@@ -358,6 +351,16 @@ static void dma_silabs_irq_handler(const struct device *dev, uint32_t id)
 			    config->ldma->CH[chnum].LINK & _LDMA_CH_LINK_LINK_MASK) {
 				config->ldma->CHDONE_CLR = BIT(chnum);
 				config->ldma->LINKLOAD = BIT(chnum);
+				relinked = true;
+			}
+
+			/* Is it only an interrupt for the end of a descriptor and not a complete
+			 * transfer.
+			 */
+			if (chan->complete_callback_en) {
+				status = DMA_STATUS_BLOCK;
+			} else if (!relinked) {
+				atomic_clear(&chan->busy);
 			}
 
 			if (chan->cb) {
