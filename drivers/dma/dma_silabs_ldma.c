@@ -645,6 +645,11 @@ int silabs_ldma_append_block(const struct device *dev, uint32_t channel, struct 
 	}
 
 	key = irq_lock();
+	/* The channel runs from here on, as after dma_start(). Taken with the
+	 * interrupts locked, so that the end of the running transfer cannot
+	 * mark the channel idle between this and the link or the start below.
+	 */
+	atomic_inc(&chan_conf->busy);
 	if (sl_hal_ldma_channel_is_enabled(cfg->ldma, channel) ||
 	    (sl_hal_ldma_get_pending_interrupts(cfg->ldma) & BIT(channel))) {
 		/*
