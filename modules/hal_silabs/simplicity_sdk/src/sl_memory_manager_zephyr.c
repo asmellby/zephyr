@@ -20,8 +20,6 @@
 BUILD_ASSERT(CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE >= 0,
 	     "The libc malloc arena and the Memory Manager heap both use the RAM above _end");
 #endif
-BUILD_ASSERT(!IS_ENABLED(CONFIG_NEWLIB_LIBC),
-	     "The newlib heap and the Memory Manager heap both use the RAM above _end");
 
 #if defined(CONFIG_USERSPACE)
 #define SL_MM_HEAP_ALIGN MAX(SLI_WORD_SIZE_64, CONFIG_ARM_MPU_REGION_MIN_ALIGN_AND_SIZE)
@@ -72,7 +70,7 @@ static int sl_memory_manager_zephyr_init(void)
 		return -ENOMEM;
 	}
 
-#if defined(CONFIG_COMMON_LIBC_MALLOC_SISDK)
+#if defined(CONFIG_SILABS_SISDK_MEMORY_MANAGER_LIBC)
 	sli_memory_manager_zephyr_libc_init();
 #endif
 

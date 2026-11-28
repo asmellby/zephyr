@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#if defined(CONFIG_COMMON_LIBC_MALLOC_SISDK)
+#if defined(CONFIG_SILABS_SISDK_MEMORY_MANAGER_LIBC)
 
 #if defined(CONFIG_USERSPACE)
 /**
@@ -32,10 +32,11 @@ __syscall void *z_sl_memory_libc_alloc(size_t align, size_t size);
 __syscall void *z_sl_memory_libc_realloc(void *ptr, size_t size);
 __syscall void z_sl_memory_libc_free(void *ptr);
 __syscall int z_sl_memory_libc_stats(struct sys_memory_stats *stats);
+__syscall size_t z_sl_memory_libc_usable_size(void *ptr);
 
 #include <zephyr/syscalls/sl_memory_manager_zephyr.h>
 
-#endif /* CONFIG_COMMON_LIBC_MALLOC_SISDK */
+#endif /* CONFIG_SILABS_SISDK_MEMORY_MANAGER_LIBC */
 
 #ifdef __cplusplus
 }

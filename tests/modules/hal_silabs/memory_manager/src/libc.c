@@ -14,13 +14,19 @@
 #include <zephyr/kernel.h>
 #include <zephyr/irq_offload.h>
 #include <zephyr/ztest.h>
+#if defined(CONFIG_COMMON_LIBC_MALLOC_SISDK)
 #include <sys_malloc.h>
+#endif
+#if defined(CONFIG_NEWLIB_LIBC)
+#include <malloc.h>
+#include <unistd.h>
+#endif
 
 #include <sl_memory_manager.h>
 
 #include "common.h"
 
-#if defined(CONFIG_COMMON_LIBC_MALLOC_SISDK)
+#if defined(CONFIG_SILABS_SISDK_MEMORY_MANAGER_LIBC)
 
 ZTEST(silabs_memory_manager, test_malloc_same_heap)
 {
@@ -169,6 +175,7 @@ ZTEST(silabs_memory_manager, test_malloc_exhaustion)
 	free(p);
 }
 
+#if defined(CONFIG_COMMON_LIBC_MALLOC_SISDK)
 ZTEST(silabs_memory_manager, test_malloc_runtime_stats)
 {
 	struct sys_memory_stats stats;
@@ -189,6 +196,8 @@ ZTEST(silabs_memory_manager, test_malloc_runtime_stats)
 	zassert_equal(malloc_runtime_stats_get(NULL), -EINVAL);
 }
 
+#endif /* CONFIG_COMMON_LIBC_MALLOC_SISDK */
+
 static void isr_malloc(const void *arg)
 {
 	void **out = (void **)arg;
@@ -205,4 +214,34 @@ ZTEST(silabs_memory_manager, test_malloc_isr)
 	free(p);
 }
 
-#endif /* CONFIG_COMMON_LIBC_MALLOC_SISDK */
+#if defined(CONFIG_NEWLIB_LIBC)
+ZTEST(silabs_memory_manager, test_newlib_memalign_and_usable_size)
+{
+	uint8_t *p;
+	void *q;
+
+	for (size_t align = 8; align <= 512; align <<= 1) {
+		p = memalign(align, 40);
+		zassert_not_null(p, "align %zu", align);
+		zassert_true(in_heap(p));
+		zassert_equal((uintptr_t)p % align, 0);
+		free(p);
+	}
+
+	p = malloc(100);
+	zassert_true(malloc_usable_size(p) >= 100, "usable size %zu",
+		     malloc_usable_size(p));
+	q = reallocf(p, 300);
+	zassert_not_null(q);
+	zassert_true(in_heap(q));
+	free(q);
+	zassert_equal(malloc_usable_size(NULL), 0);
+
+	/* The newlib heap gets no memory. */
+	errno = 0;
+	zassert_equal_ptr(sbrk(16), (void *)-1);
+	zassert_equal(errno, ENOMEM);
+}
+#endif /* CONFIG_NEWLIB_LIBC */
+
+#endif /* CONFIG_SILABS_SISDK_MEMORY_MANAGER_LIBC */

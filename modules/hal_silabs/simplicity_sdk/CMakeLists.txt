@@ -597,15 +597,27 @@ if(CONFIG_SILABS_SISDK_MEMORY_MANAGER_FULL)
     ${service_dir}/memory_manager/src/sli_memory_manager_common.c
     src/sl_memory_manager_zephyr.c
   )
-  zephyr_library_sources_ifdef(CONFIG_COMMON_LIBC_MALLOC_SISDK
+  zephyr_library_sources_ifdef(CONFIG_SILABS_SISDK_MEMORY_MANAGER_LIBC
     src/sl_memory_manager_libc.c
   )
   zephyr_library_sources_ifdef(CONFIG_SILABS_SISDK_MEMORY_MANAGER_RETENTION
     src/sl_memory_manager_retention.c
   )
-  zephyr_syscall_header_ifdef(CONFIG_COMMON_LIBC_MALLOC_SISDK
+  zephyr_syscall_header_ifdef(CONFIG_SILABS_SISDK_MEMORY_MANAGER_LIBC
     ${CMAKE_CURRENT_SOURCE_DIR}/inc/sl_memory_manager_zephyr.h
   )
+  if(CONFIG_SILABS_SISDK_MEMORY_MANAGER_NEWLIB)
+    # Every newlib function that knows the chunk format of the newlib
+    # allocator is in its own object, so the wrapping catches all calls.
+    zephyr_link_libraries(
+      -Wl,--wrap=_malloc_r
+      -Wl,--wrap=_free_r
+      -Wl,--wrap=_calloc_r
+      -Wl,--wrap=_realloc_r
+      -Wl,--wrap=_memalign_r
+      -Wl,--wrap=_malloc_usable_size_r
+    )
+  endif()
 endif()
 
 zephyr_library_sources_ifdef(CONFIG_BUILD_ONLY_NO_BLOBS

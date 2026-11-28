@@ -153,6 +153,19 @@ config COMMON_LIBC_MALLOC_SISDK
 
 endchoice
 
+config SILABS_SISDK_MEMORY_MANAGER_NEWLIB
+	def_bool SILABS_SISDK_MEMORY_MANAGER_FULL && NEWLIB_LIBC
+	select NEWLIB_LIBC_CUSTOM_SBRK
+	help
+	  newlib allocates from the Memory Manager heap. The newlib allocator
+	  functions are wrapped at link time, and _sbrk() gives no memory.
+
+config SILABS_SISDK_MEMORY_MANAGER_LIBC
+	def_bool COMMON_LIBC_MALLOC_SISDK || SILABS_SISDK_MEMORY_MANAGER_NEWLIB
+	help
+	  The C library allocates from the Memory Manager heap through the
+	  system calls in sl_memory_manager_zephyr.h.
+
 config SILABS_SISDK_MEMORY_MANAGER_HEAP_SIZE
 	int "Memory Manager heap size"
 	depends on SILABS_SISDK_MEMORY_MANAGER_FULL

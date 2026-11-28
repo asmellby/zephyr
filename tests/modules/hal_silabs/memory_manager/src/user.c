@@ -71,7 +71,7 @@ static void run_child(k_thread_entry_t entry, struct k_mem_partition *extra)
 	zassert_ok(k_thread_join(&child, K_FOREVER));
 }
 
-#if defined(CONFIG_COMMON_LIBC_MALLOC_SISDK)
+#if defined(CONFIG_SILABS_SISDK_MEMORY_MANAGER_LIBC)
 
 ZTEST_USER(silabs_memory_manager, test_user_malloc)
 {
@@ -152,7 +152,7 @@ ZTEST(silabs_memory_manager, test_user_without_partition)
 	free(child_ptr);
 }
 
-#endif /* CONFIG_COMMON_LIBC_MALLOC_SISDK */
+#endif /* CONFIG_SILABS_SISDK_MEMORY_MANAGER_LIBC */
 
 #if defined(CONFIG_COMMON_LIBC_MALLOC_TLS)
 #define TLS_HEAP_SIZE  4096

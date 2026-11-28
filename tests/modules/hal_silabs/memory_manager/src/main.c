@@ -26,7 +26,7 @@ static void *suite_setup(void)
 	user_heap_start = (uintptr_t)heap.addr;
 	user_heap_end = user_heap_start + heap.size;
 #endif
-#if defined(CONFIG_USERSPACE) && defined(CONFIG_COMMON_LIBC_MALLOC_SISDK)
+#if defined(CONFIG_USERSPACE) && defined(CONFIG_SILABS_SISDK_MEMORY_MANAGER_LIBC)
 	zassert_ok(k_mem_domain_add_partition(&k_mem_domain_default, &sl_memory_heap_partition));
 #endif
 	return NULL;

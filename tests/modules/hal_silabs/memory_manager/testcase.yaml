@@ -52,3 +52,15 @@ tests:
   modules.hal_silabs.memory_manager.shim:
     extra_configs:
       - CONFIG_SILABS_SISDK_MEMORY_MANAGER_SHIM=y
+  modules.hal_silabs.memory_manager.newlib:
+    filter: CONFIG_NEWLIB_LIBC
+    extra_configs:
+      - CONFIG_NEWLIB_LIBC=y
+  modules.hal_silabs.memory_manager.newlib.userspace:
+    filter: CONFIG_NEWLIB_LIBC
+    ignore_faults: true
+    extra_configs:
+      - CONFIG_NEWLIB_LIBC=y
+      - CONFIG_USERSPACE=y
+      - CONFIG_TEST_USERSPACE=y
+      - CONFIG_ZTEST_FATAL_HOOK=y
