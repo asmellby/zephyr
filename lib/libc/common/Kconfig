@@ -53,7 +53,7 @@ config COMMON_LIBC_MALLOC
 	  Common implementation of malloc family that uses the kernel heap
 	  API.
 
-choice
+choice COMMON_LIBC_MALLOC_IMPLEMENTATION
 	prompt "Common C library malloc implementation type"
 	depends on COMMON_LIBC_MALLOC
 	default COMMON_LIBC_MALLOC_SINGLE
