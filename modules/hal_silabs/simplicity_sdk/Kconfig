@@ -140,6 +140,19 @@ config SILABS_SISDK_MEMORY_MANAGER_FULL
 
 endchoice
 
+choice COMMON_LIBC_MALLOC_IMPLEMENTATION
+
+config COMMON_LIBC_MALLOC_SISDK
+	bool "Common C library malloc on the SiSDK Memory Manager heap"
+	depends on SILABS_SISDK_MEMORY_MANAGER_FULL
+	help
+	  Implement malloc with the SiSDK Memory Manager. malloc() and
+	  sl_malloc() share one heap. User threads call the Memory Manager
+	  through system calls and need sl_memory_heap_partition in their
+	  memory domain to use the memory.
+
+endchoice
+
 config SILABS_SISDK_MEMORY_MANAGER_HEAP_SIZE
 	int "Memory Manager heap size"
 	depends on SILABS_SISDK_MEMORY_MANAGER_FULL

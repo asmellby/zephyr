@@ -64,9 +64,19 @@ sl_memory_region_t sl_memory_get_stack_region(void)
 	return region;
 }
 
+void sli_memory_manager_zephyr_libc_init(void);
+
 static int sl_memory_manager_zephyr_init(void)
 {
-	return (sl_memory_init() == SL_STATUS_OK) ? 0 : -ENOMEM;
+	if (sl_memory_init() != SL_STATUS_OK) {
+		return -ENOMEM;
+	}
+
+#if defined(CONFIG_COMMON_LIBC_MALLOC_SISDK)
+	sli_memory_manager_zephyr_libc_init();
+#endif
+
+	return 0;
 }
 
 SYS_INIT(sl_memory_manager_zephyr_init, PRE_KERNEL_1,
