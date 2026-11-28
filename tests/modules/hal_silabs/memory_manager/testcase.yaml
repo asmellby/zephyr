@@ -1,0 +1,23 @@
+common:
+  tags:
+    - hal_silabs
+    - memory_manager
+  platform_allow:
+    - xg24_rb4186c
+  integration_platforms:
+    - xg24_rb4186c
+tests:
+  modules.hal_silabs.memory_manager.sisdk:
+    extra_configs:
+      - CONFIG_COMMON_LIBC_MALLOC_SISDK=y
+  modules.hal_silabs.memory_manager.sisdk.userspace:
+    extra_configs:
+      - CONFIG_COMMON_LIBC_MALLOC_SISDK=y
+      - CONFIG_USERSPACE=y
+      - CONFIG_TEST_USERSPACE=y
+  modules.hal_silabs.memory_manager.tls.userspace:
+    extra_configs:
+      - CONFIG_COMMON_LIBC_MALLOC_TLS=y
+      - CONFIG_THREAD_LOCAL_STORAGE=y
+      - CONFIG_USERSPACE=y
+      - CONFIG_TEST_USERSPACE=y
