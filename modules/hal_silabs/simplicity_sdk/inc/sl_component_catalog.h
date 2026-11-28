@@ -78,4 +78,8 @@
 #define SL_CODE_COMPONENT_PSEC_OSAL  psec_osal
 #endif
 
+#if defined(CONFIG_SILABS_SISDK_MEMORY_MANAGER_FULL)
+#define SL_CODE_COMPONENT_MEMORY_MANAGER  memory_manager
+#endif
+
 #endif /* SL_COMPONENT_CATALOG_H */

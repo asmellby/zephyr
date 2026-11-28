@@ -577,9 +577,27 @@ endif() # CONFIG_SILABS_SISDK_PSA_CRYPTO
 
 zephyr_library_sources(
   src/sl_interrupt_manager_shim.c
+)
+
+zephyr_library_sources_ifdef(CONFIG_SILABS_SISDK_MEMORY_MANAGER_SHIM
   src/sl_memory_manager_shim.c
   src/sl_memory_manager_pool_shim.c
 )
+
+if(CONFIG_SILABS_SISDK_MEMORY_MANAGER_FULL)
+  zephyr_library_include_directories(
+    ${service_dir}/memory_manager/config
+    ${service_dir}/memory_manager/src
+  )
+  zephyr_library_sources(
+    ${service_dir}/memory_manager/src/sl_memory_manager.c
+    ${service_dir}/memory_manager/src/sl_memory_manager_dynamic_reservation.c
+    ${service_dir}/memory_manager/src/sl_memory_manager_pool.c
+    ${service_dir}/memory_manager/src/sl_memory_manager_pool_common.c
+    ${service_dir}/memory_manager/src/sli_memory_manager_common.c
+    src/sl_memory_manager_zephyr.c
+  )
+endif()
 
 zephyr_library_sources_ifdef(CONFIG_BUILD_ONLY_NO_BLOBS
   src/blob_stubs.c

@@ -116,6 +116,46 @@ config SILABS_SISDK_POWER_MANAGER
 	help
 	  Set if the Power Manager HAL module is used.
 
+choice SILABS_SISDK_MEMORY_MANAGER
+	prompt "Memory Manager implementation"
+	default SILABS_SISDK_MEMORY_MANAGER_SHIM
+	help
+	  Select the implementation of the sl_memory_manager API that SiSDK
+	  code uses.
+
+config SILABS_SISDK_MEMORY_MANAGER_SHIM
+	bool "Shim on the libc heap and memory slabs"
+	help
+	  Implement sl_malloc, sl_free, sl_calloc and sl_realloc on the C
+	  library heap, and the pool API on k_mem_slab. The other functions
+	  of the API are not available.
+
+config SILABS_SISDK_MEMORY_MANAGER_FULL
+	bool "SiSDK Memory Manager"
+	select SILABS_SISDK_CORE
+	help
+	  Use the SiSDK Memory Manager. It provides the full sl_memory_manager
+	  API, with long-term and short-term blocks, reservations and pools,
+	  on one heap that fills the RAM above the end of the image.
+
+endchoice
+
+config SILABS_SISDK_MEMORY_MANAGER_HEAP_SIZE
+	int "Memory Manager heap size"
+	depends on SILABS_SISDK_MEMORY_MANAGER_FULL
+	default -1
+	help
+	  Size in bytes of the Memory Manager heap. The heap starts at the end
+	  of the image. If set to -1, the heap uses all remaining RAM.
+
+config SILABS_SISDK_MEMORY_MANAGER_INIT_PRIORITY
+	int "Memory Manager init priority"
+	depends on SILABS_SISDK_MEMORY_MANAGER_FULL
+	default 0
+	help
+	  PRE_KERNEL_1 priority of the Memory Manager initialization. The heap
+	  must be ready before the first allocation.
+
 config SILABS_SISDK_SLEEPTIMER
 	bool "Sleeptimer service"
 	select SILABS_SISDK_PRS
