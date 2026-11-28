@@ -161,6 +161,17 @@ config SILABS_SISDK_MEMORY_MANAGER_HEAP_SIZE
 	  Size in bytes of the Memory Manager heap. The heap starts at the end
 	  of the image. If set to -1, the heap uses all remaining RAM.
 
+config SILABS_SISDK_MEMORY_MANAGER_RETENTION
+	bool "RAM bank retention control"
+	depends on SILABS_SISDK_MEMORY_MANAGER_FULL
+	depends on SOC_FAMILY_SILABS_S2
+	depends on $(dt_nodelabel_has_prop,sram0,sram-banks)
+	default y
+	help
+	  Turn off EM2 retention for each RAM bank in the heap that holds no
+	  block. The banks come from the sram-banks property of the sram0
+	  node.
+
 config SILABS_SISDK_MEMORY_MANAGER_INIT_PRIORITY
 	int "Memory Manager init priority"
 	depends on SILABS_SISDK_MEMORY_MANAGER_FULL

@@ -741,8 +741,24 @@
 	};
 
 	sram0: memory@20000000 {
-		compatible = "mmio-sram";
+		compatible = "silabs,sram", "mmio-sram";
 		device_type = "memory";
+		/* Blocks 1 to 15 of 16 KB. Block 0 always keeps retention. */
+		sram-banks = <0x20004000 DT_SIZE_K(16) 0>,
+			      <0x20008000 DT_SIZE_K(16) 1>,
+			      <0x2000c000 DT_SIZE_K(16) 2>,
+			      <0x20010000 DT_SIZE_K(16) 3>,
+			      <0x20014000 DT_SIZE_K(16) 4>,
+			      <0x20018000 DT_SIZE_K(16) 5>,
+			      <0x2001c000 DT_SIZE_K(16) 6>,
+			      <0x20020000 DT_SIZE_K(16) 7>,
+			      <0x20024000 DT_SIZE_K(16) 8>,
+			      <0x20028000 DT_SIZE_K(16) 9>,
+			      <0x2002c000 DT_SIZE_K(16) 10>,
+			      <0x20030000 DT_SIZE_K(16) 11>,
+			      <0x20034000 DT_SIZE_K(16) 12>,
+			      <0x20038000 DT_SIZE_K(16) 13>,
+			      <0x2003c000 DT_SIZE_K(16) 14>;
 	};
 };
 

@@ -600,6 +600,9 @@ if(CONFIG_SILABS_SISDK_MEMORY_MANAGER_FULL)
   zephyr_library_sources_ifdef(CONFIG_COMMON_LIBC_MALLOC_SISDK
     src/sl_memory_manager_libc.c
   )
+  zephyr_library_sources_ifdef(CONFIG_SILABS_SISDK_MEMORY_MANAGER_RETENTION
+    src/sl_memory_manager_retention.c
+  )
   zephyr_syscall_header_ifdef(CONFIG_COMMON_LIBC_MALLOC_SISDK
     ${CMAKE_CURRENT_SOURCE_DIR}/inc/sl_memory_manager_zephyr.h
   )

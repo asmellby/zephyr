@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Silicon Laboratories Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Silicon Labs on-chip SRAM with RAM bank retention control.
+
+  The sram-banks property lists the RAM banks that can lose retention in EM2.
+
+compatible: "silabs,sram"
+
+include: mmio-sram.yaml
+
+properties:
+  sram-banks:
+    type: array
+    description: |
+      Flat list with three cells per bank: <start-address size disable-bit>.
+      disable-bit is the bit in SYSCFG_DMEM0RETNCTRL.RAMRETNCTRL that turns
+      off retention for the bank. Banks that must always keep retention, such
+      as bank 0, are not in the list. Banks outside the reg range of the node
+      are ignored, so a SoC dtsi can list all banks of the IP for parts with
+      different RAM sizes.
