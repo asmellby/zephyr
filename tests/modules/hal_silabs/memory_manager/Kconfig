@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Silicon Laboratories Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+config TEST_MM_NO_RETENTION
+	bool "Reserve a block with no retention before other allocations"
+	help
+	  Reserve a block with sl_memory_reserve_no_retention() in an early
+	  init function, before any other allocation.
+
+source "Kconfig.zephyr"
