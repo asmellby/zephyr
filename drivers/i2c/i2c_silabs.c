@@ -244,6 +244,8 @@ static int i2c_silabs_transfer_dma(const struct device *dev, struct i2c_msg *msg
 		if (!(msgs[i].flags & I2C_MSG_READ)) {
 			err = i2c_silabs_gather_message(dev, msgs, num_msgs, &i, &buf, &buf_len);
 			if (err) {
+				k_sem_give(&data->bus_lock);
+				i2c_silabs_pm_policy_state_lock_put();
 				return err;
 			}
 		}
