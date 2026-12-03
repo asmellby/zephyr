@@ -139,7 +139,17 @@ static __maybe_unused bool uart_silabs_pm_lock_put(const struct device *dev,
 static int uart_silabs_poll_in(const struct device *dev, unsigned char *c)
 {
 	const struct uart_silabs_config *config = dev->config;
-	uint32_t flags = USART_StatusGet(config->base);
+	uint32_t flags;
+
+#ifdef CONFIG_UART_SILABS_USART_ASYNC
+	const struct uart_silabs_data *data = dev->data;
+
+	if (data->dma_rx.enabled) {
+		return -EBUSY;
+	}
+#endif
+
+	flags = USART_StatusGet(config->base);
 
 	if (flags & USART_STATUS_RXDATAV) {
 		*c = USART_Rx(config->base);

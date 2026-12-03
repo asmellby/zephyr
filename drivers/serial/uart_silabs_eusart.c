@@ -240,6 +240,14 @@ static int eusart_poll_in(const struct device *dev, unsigned char *c)
 {
 	const struct eusart_config *config = dev->config;
 
+#ifdef CONFIG_UART_SILABS_EUSART_ASYNC
+	const struct eusart_data *data = dev->data;
+
+	if (data->dma_rx.enabled) {
+		return -EBUSY;
+	}
+#endif
+
 	if (sl_hal_eusart_get_status(config->eusart) & EUSART_STATUS_RXFL) {
 		*c = (unsigned char)sl_hal_eusart_rx(config->eusart);
 		return 0;
