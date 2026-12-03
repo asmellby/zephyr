@@ -199,6 +199,11 @@ static int dma_silabs_block_to_descriptor(struct dma_config *config,
 		return -ENOTSUP;
 	}
 
+	if (block->dest_addr_adj != DMA_ADDR_ADJ_NO_CHANGE &&
+	    block->dest_addr_adj != chan_conf->xfer_config.dst_inc_sign) {
+		return -ENOTSUP;
+	}
+
 	if (block->source_addr_adj == DMA_ADDR_ADJ_NO_CHANGE) {
 		desc->xfer.src_inc = SL_HAL_LDMA_CTRL_SRC_INC_NONE;
 	} else {
