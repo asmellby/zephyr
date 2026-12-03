@@ -78,6 +78,8 @@ enum eusart_pm_lock {
 
 struct eusart_data {
 	struct uart_config uart_cfg;
+	/* Counts the async TX aborts that emptied the transmitter. */
+	atomic_t tx_flushes;
 #ifdef CONFIG_UART_INTERRUPT_DRIVEN
 	uart_irq_callback_user_data_t callback;
 	void *cb_data;
@@ -259,8 +261,8 @@ static int eusart_poll_in(const struct device *dev, unsigned char *c)
 static void eusart_poll_out(const struct device *dev, unsigned char c)
 {
 	const struct eusart_config *config = dev->config;
-#ifdef CONFIG_PM
 	struct eusart_data *data = dev->data;
+#ifdef CONFIG_PM
 
 	/* If the peripheral has been shut down to prepare for deep sleep, drop the character so a
 	 * call from another notifier or pm_state_set() with immediate logging can't spin here.
@@ -273,9 +275,21 @@ static void eusart_poll_out(const struct device *dev, unsigned char c)
 	/* sl_hal_eusart_tx function already waits for the transmit buffer being empty
 	 * and waits for the bus to be free to transmit.
 	 */
+	atomic_val_t flushes = atomic_get(&data->tx_flushes);
+
 	sl_hal_eusart_tx(config->eusart, c);
 
-	while (!(sl_hal_eusart_get_status(config->eusart) & EUSART_STATUS_TXC)) {
+	/* The frame is out when TXC is set with an empty transmit FIFO: TXC of
+	 * the frame before can still read set while this frame is in the FIFO.
+	 * An async TX abort can drop the frame (see eusart_tx_flush()), and then
+	 * no TXC comes for it.
+	 */
+	while (atomic_get(&data->tx_flushes) == flushes) {
+		uint32_t status = sl_hal_eusart_get_status(config->eusart);
+
+		if ((status & EUSART_STATUS_TXC) && !(status & _EUSART_STATUS_TXFCNT_MASK)) {
+			break;
+		}
 	}
 }
 
@@ -795,11 +809,34 @@ static int eusart_async_tx(const struct device *dev, const uint8_t *tx_data, siz
 	return 0;
 }
 
+/*
+ * Stops the transmitter and empties it: TXDIS discards the frame being
+ * shifted out, and CLEARTX the frames in the TX FIFO. Returns how many
+ * frames did not go out.
+ */
+static size_t eusart_tx_flush(const struct eusart_config *config)
+{
+	EUSART_TypeDef *eusart = config->eusart;
+	bool shifting = !(sl_hal_eusart_get_status(eusart) & EUSART_STATUS_TXIDLE);
+	size_t left;
+
+	sl_hal_eusart_disable_tx(eusart);
+	while (sl_hal_eusart_get_status(eusart) & EUSART_STATUS_TXENS) {
+	}
+	left = FIELD_GET(_EUSART_STATUS_TXFCNT_MASK, sl_hal_eusart_get_status(eusart)) + shifting;
+	eusart->CMD_SET = EUSART_CMD_CLEARTX;
+	while (sl_hal_eusart_get_status(eusart) & _EUSART_STATUS_TXFCNT_MASK) {
+	}
+	sl_hal_eusart_enable_tx(eusart);
+
+	return left;
+}
+
 static int eusart_async_tx_abort(const struct device *dev)
 {
 	const struct eusart_config *config = dev->config;
 	struct eusart_data *data = dev->data;
-	size_t tx_buffer_length;
+	size_t tx_buffer_length, left;
 	struct dma_status stat;
 	unsigned int key;
 
@@ -814,15 +851,23 @@ static int eusart_async_tx_abort(const struct device *dev)
 
 	dma_stop(data->dma_tx.dma_dev, data->dma_tx.dma_channel);
 
-	sl_hal_eusart_disable_interrupts(config->eusart, EUSART_IF_TXC);
-	sl_hal_eusart_clear_interrupts(config->eusart, EUSART_IF_TXC);
-	eusart_pm_lock_put(dev, EUSART_PM_LOCK_TX);
-
 	k_work_cancel_delayable(&data->dma_tx.timeout_work);
 
 	if (!dma_get_status(data->dma_tx.dma_dev, data->dma_tx.dma_channel, &stat)) {
 		data->dma_tx.counter = tx_buffer_length - stat.pending_length;
 	}
+
+	/* Frames that are still in the transmitter did not go out: drop them,
+	 * so that the reported length is what was sent, and nothing goes out
+	 * after the abort (or after a sleep that would lose them).
+	 */
+	left = eusart_tx_flush(config);
+	atomic_inc(&data->tx_flushes);
+	data->dma_tx.counter -= MIN(data->dma_tx.counter, left);
+
+	sl_hal_eusart_disable_interrupts(config->eusart, EUSART_IF_TXC);
+	sl_hal_eusart_clear_interrupts(config->eusart, EUSART_IF_TXC);
+	eusart_pm_lock_put(dev, EUSART_PM_LOCK_TX);
 
 	data->dma_tx.enabled = false;
 

@@ -59,6 +59,8 @@ enum uart_silabs_pm_lock {
 
 struct uart_silabs_data {
 	struct uart_config *uart_cfg;
+	/* Counts the async TX aborts that emptied the transmitter. */
+	atomic_t tx_flushes;
 #ifdef CONFIG_UART_INTERRUPT_DRIVEN
 	uart_irq_callback_user_data_t callback;
 	void *cb_data;
@@ -162,13 +164,20 @@ static int uart_silabs_poll_in(const struct device *dev, unsigned char *c)
 static void uart_silabs_poll_out(const struct device *dev, unsigned char c)
 {
 	const struct uart_silabs_config *config = dev->config;
+	struct uart_silabs_data *data = dev->data;
 
 	/* USART_Tx function already waits for the transmit buffer being empty
 	 * and waits for the bus to be free to transmit.
 	 */
+	atomic_val_t flushes = atomic_get(&data->tx_flushes);
+
 	USART_Tx(config->base, c);
 
-	while (!(config->base->STATUS & USART_STATUS_TXC)) {
+	/* An async TX abort can drop the frame (see uart_silabs_tx_flush()),
+	 * and then no TXC comes for it.
+	 */
+	while (!(config->base->STATUS & USART_STATUS_TXC) &&
+	       atomic_get(&data->tx_flushes) == flushes) {
 	}
 }
 
@@ -653,11 +662,32 @@ static int uart_silabs_async_tx(const struct device *dev, const uint8_t *tx_data
 	return 0;
 }
 
+/*
+ * Stops the transmitter and empties it: TXDIS discards the frame being
+ * shifted out, and CLEARTX the frames in the TX buffer. Returns how many
+ * frames did not go out.
+ */
+static size_t uart_silabs_tx_flush(const struct uart_silabs_config *config)
+{
+	USART_TypeDef *usart = config->base;
+	bool shifting = !(usart->STATUS & USART_STATUS_TXIDLE);
+	size_t left;
+
+	usart->CMD = USART_CMD_TXDIS;
+	while (usart->STATUS & USART_STATUS_TXENS) {
+	}
+	left = FIELD_GET(_USART_STATUS_TXBUFCNT_MASK, usart->STATUS) + shifting;
+	usart->CMD = USART_CMD_CLEARTX;
+	usart->CMD = USART_CMD_TXEN;
+
+	return left;
+}
+
 static int uart_silabs_async_tx_abort(const struct device *dev)
 {
 	const struct uart_silabs_config *config = dev->config;
 	struct uart_silabs_data *data = dev->data;
-	size_t tx_buffer_length;
+	size_t tx_buffer_length, left;
 	struct dma_status stat;
 	unsigned int key;
 
@@ -670,16 +700,24 @@ static int uart_silabs_async_tx_abort(const struct device *dev)
 		return -EFAULT;
 	}
 
-	USART_IntDisable(config->base, USART_IF_TXC);
-	USART_IntDisable(config->base, USART_IF_TCMP2);
-	USART_IntClear(config->base, USART_IF_TXC | USART_IF_TCMP2);
-	(void)uart_silabs_pm_lock_put(dev, UART_SILABS_PM_LOCK_TX);
-
 	dma_stop(data->dma_tx.dma_dev, data->dma_tx.dma_channel);
 
 	if (!dma_get_status(data->dma_tx.dma_dev, data->dma_tx.dma_channel, &stat)) {
 		data->dma_tx.counter = tx_buffer_length - stat.pending_length;
 	}
+
+	/* Frames that are still in the transmitter did not go out: drop them,
+	 * so that the reported length is what was sent, and nothing goes out
+	 * after the abort (or after a sleep that would lose them).
+	 */
+	left = uart_silabs_tx_flush(config);
+	atomic_inc(&data->tx_flushes);
+	data->dma_tx.counter -= MIN(data->dma_tx.counter, left);
+
+	USART_IntDisable(config->base, USART_IF_TXC);
+	USART_IntDisable(config->base, USART_IF_TCMP2);
+	USART_IntClear(config->base, USART_IF_TXC | USART_IF_TCMP2);
+	(void)uart_silabs_pm_lock_put(dev, UART_SILABS_PM_LOCK_TX);
 
 	data->dma_tx.enabled = false;
 
