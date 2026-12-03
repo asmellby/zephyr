@@ -657,14 +657,30 @@ static void eusart_dma_rx_flush(struct eusart_data *data)
 {
 	struct dma_status stat;
 	size_t rx_rcv_len;
+	unsigned int key;
+
+	/* The DMA callback must not report the buffer or replace it between
+	 * the status read and the event.
+	 */
+	key = irq_lock();
 
 	if (!dma_get_status(data->dma_rx.dma_dev, data->dma_rx.dma_channel, &stat)) {
+		/* The DMA has moved on to a larger next buffer: the remaining
+		 * length is that of the next buffer. The DMA callback reports
+		 * the full buffer.
+		 */
+		if (stat.pending_length > data->dma_rx.buffer_length) {
+			irq_unlock(key);
+			return;
+		}
 		rx_rcv_len = data->dma_rx.buffer_length - stat.pending_length;
 		if (rx_rcv_len > data->dma_rx.offset) {
 			data->dma_rx.counter = rx_rcv_len;
 			eusart_async_evt_rx_rdy(data);
 		}
 	}
+
+	irq_unlock(key);
 }
 
 __maybe_unused static void eusart_dma_rx_cb(const struct device *dma_dev, void *user_data,
@@ -676,6 +692,11 @@ __maybe_unused static void eusart_dma_rx_cb(const struct device *dma_dev, void *
 	struct uart_event disabled_event = {
 		.type = UART_RX_DISABLED
 	};
+
+	/* uart_rx_disable() has ended reception. */
+	if (!data->dma_rx.enabled) {
+		return;
+	}
 
 	if (status < 0) {
 		eusart_async_evt_rx_err(data, status);
@@ -712,6 +733,11 @@ __maybe_unused static void eusart_dma_tx_cb(const struct device *dma_dev, void *
 	const struct device *uart_dev = user_data;
 	struct eusart_data *data = uart_dev->data;
 	const struct eusart_config *config = uart_dev->config;
+
+	/* The transfer was aborted: there is no end to wait for. */
+	if (!data->dma_tx.enabled) {
+		return;
+	}
 
 	dma_stop(data->dma_tx.dma_dev, data->dma_tx.dma_channel);
 	data->dma_tx.enabled = false;
@@ -773,10 +799,16 @@ static int eusart_async_tx_abort(const struct device *dev)
 {
 	const struct eusart_config *config = dev->config;
 	struct eusart_data *data = dev->data;
-	size_t tx_buffer_length = data->dma_tx.buffer_length;
+	size_t tx_buffer_length;
 	struct dma_status stat;
+	unsigned int key;
 
+	/* The TXC interrupt must not end the transfer while it is aborted. */
+	key = irq_lock();
+
+	tx_buffer_length = data->dma_tx.buffer_length;
 	if (!tx_buffer_length) {
+		irq_unlock(key);
 		return -EFAULT;
 	}
 
@@ -795,6 +827,8 @@ static int eusart_async_tx_abort(const struct device *dev)
 	data->dma_tx.enabled = false;
 
 	eusart_async_evt_tx_abort(data);
+
+	irq_unlock(key);
 
 	return 0;
 }
@@ -871,14 +905,20 @@ static int eusart_async_rx_disable(const struct device *dev)
 	struct uart_event disabled_event = {
 		.type = UART_RX_DISABLED
 	};
+	unsigned int key;
 
+	/* The RX DMA callback ends reception too when its buffer is full and
+	 * there is no next buffer: only one of the two may end it.
+	 */
+	key = irq_lock();
 	if (!data->dma_rx.enabled) {
+		irq_unlock(key);
 		return -EFAULT;
 	}
-
 	dma_stop(data->dma_rx.dma_dev, data->dma_rx.dma_channel);
-
 	eusart_async_rx_irq_disable(eusart);
+	data->dma_rx.enabled = false;
+	irq_unlock(key);
 
 	k_work_cancel_delayable(&data->dma_rx.timeout_work);
 
@@ -898,8 +938,6 @@ static int eusart_async_rx_disable(const struct device *dev)
 
 	data->rx_next_buffer = NULL;
 	data->rx_next_buffer_len = 0;
-
-	data->dma_rx.enabled = false;
 
 	eusart_async_user_callback(data, &disabled_event);
 
