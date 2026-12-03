@@ -421,7 +421,7 @@ out:
 /* Function to perform I2C transfer */
 static int i2c_silabs_transfer_impl(const struct device *dev, struct i2c_msg *msgs,
 				    uint8_t num_msgs, uint16_t addr, i2c_callback_t cb,
-				    void *userdata)
+				    void *userdata, bool asynchronous)
 {
 	struct i2c_silabs_dev_data *data = dev->data;
 	int ret = -EINVAL; /* Initialize ret to a default error value */
@@ -437,13 +437,20 @@ static int i2c_silabs_transfer_impl(const struct device *dev, struct i2c_msg *ms
 	}
 
 	/* Take the bus lock semaphore to ensure exclusive access */
-	ret = k_sem_take(&data->bus_lock, data->asynchronous ? K_NO_WAIT : K_FOREVER);
+	ret = k_sem_take(&data->bus_lock, asynchronous ? K_NO_WAIT : K_FOREVER);
 	if (ret != 0) {
-		if (data->asynchronous && ret == -EBUSY) {
+		if (asynchronous && ret == -EBUSY) {
 			return -EWOULDBLOCK;
 		}
 		return ret;
 	}
+
+	/* The transfer in progress owned these until the bus lock was free. */
+	data->asynchronous = asynchronous;
+#if defined(CONFIG_I2C_CALLBACK)
+	data->callback = cb;
+	data->callback_context = userdata;
+#endif
 
 	if (IS_ENABLED(CONFIG_I2C_TARGET)) {
 		/* Set the follower address */
@@ -457,9 +464,9 @@ static int i2c_silabs_transfer_impl(const struct device *dev, struct i2c_msg *ms
 	if (i2c_silabs_is_dma_enabled_instance(dev)) {
 		/* DMA transfer handle a/synchronous transfers */
 		ret = i2c_silabs_transfer_dma(dev, msgs, num_msgs, addr, cb, userdata,
-					      data->asynchronous);
+					      asynchronous);
 
-	} else if (!data->asynchronous) {
+	} else if (!asynchronous) {
 		/* Polling transfer for synchronous transfers */
 		ret = i2c_silabs_transfer_sync(dev, msgs, num_msgs, addr);
 
@@ -479,10 +486,7 @@ static int i2c_silabs_transfer_impl(const struct device *dev, struct i2c_msg *ms
 static int i2c_silabs_dev_transfer(const struct device *dev, struct i2c_msg *msgs, uint8_t num_msgs,
 				   uint16_t addr)
 {
-	struct i2c_silabs_dev_data *data = dev->data;
-
-	data->asynchronous = false;
-	return i2c_silabs_transfer_impl(dev, msgs, num_msgs, addr, NULL, NULL);
+	return i2c_silabs_transfer_impl(dev, msgs, num_msgs, addr, NULL, NULL, false);
 }
 
 #if defined(CONFIG_I2C_CALLBACK)
@@ -491,13 +495,7 @@ static int i2c_silabs_dev_transfer_cb(const struct device *dev, struct i2c_msg *
 				      uint8_t num_msgs, uint16_t addr, i2c_callback_t cb,
 				      void *userdata)
 {
-	struct i2c_silabs_dev_data *data = dev->data;
-
-	data->asynchronous = true;
-	/* Store the callback and context in the data structure */
-	data->callback = cb;
-	data->callback_context = userdata;
-	return i2c_silabs_transfer_impl(dev, msgs, num_msgs, addr, cb, userdata);
+	return i2c_silabs_transfer_impl(dev, msgs, num_msgs, addr, cb, userdata, true);
 }
 #endif /* CONFIG_I2C_CALLBACK */
 
