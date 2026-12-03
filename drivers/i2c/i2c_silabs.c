@@ -53,6 +53,7 @@ struct i2c_silabs_dev_data {
 	bool asynchronous;                   /* Indicates if transfer is asynchronous */
 	bool last_transfer;                  /* Transfer is the last in the sequence */
 	bool is_10bit_addr;                  /* Indicates if addr is 7-bit or 10-bit */
+	int transfer_err;                    /* Result of the last DMA transfer */
 #if defined CONFIG_I2C_CALLBACK
 	i2c_callback_t callback; /* I2C callback function pointer */
 	void *callback_context;  /* Context for I2C callback */
@@ -258,6 +259,7 @@ static int i2c_silabs_transfer_dma(const struct device *dev, struct i2c_msg *msg
 			msgs_in_transfer = 2;
 		}
 		data->last_transfer = (i + msgs_in_transfer) == num_msgs;
+		data->transfer_err = 0;
 
 		if (msgs_in_transfer == 2) {
 			if (sl_i2c_leader_transfer_non_blocking(&data->i2c_handle, addr, buf,
@@ -309,7 +311,7 @@ static int i2c_silabs_transfer_dma(const struct device *dev, struct i2c_msg *msg
 			if (k_sem_take(&data->transfer_sem, K_MSEC(CONFIG_I2C_SILABS_TIMEOUT))) {
 				err = -ETIMEDOUT;
 			}
-			if (data->i2c_handle.state == SL_I2C_STATE_ERROR) {
+			if (data->i2c_handle.state == SL_I2C_STATE_ERROR || data->transfer_err) {
 				err = -EIO;
 			}
 			k_sem_reset(&data->transfer_sem);
@@ -599,29 +601,29 @@ static int i2c_silabs_dev_init(const struct device *dev)
 /* ISR to dispatch DMA interrupts */
 void i2c_silabs_isr_handler(const struct device *dev)
 {
+	const struct i2c_silabs_dev_config *config = dev->config;
 	struct i2c_silabs_dev_data *data = dev->data;
 	sl_i2c_handle_t *sl_i2c_handle = &data->i2c_handle;
+	I2C_TypeDef *i2c = (I2C_TypeDef *)config->peripheral->base;
 
 	if (IS_ENABLED(CONFIG_I2C_TARGET)) {
 		sli_i2c_follower_dispatch_interrupt(sl_i2c_handle);
 	} else {
 		sli_i2c_leader_dispatch_interrupt(sl_i2c_handle);
 	}
-	if (sl_i2c_handle->event != SL_I2C_EVENT_IN_PROGRESS) {
+	/* After a NACK the dispatcher sends a STOP: the transfer ends at the
+	 * STOP, where the dispatcher disables the interrupts.
+	 */
+	if (sl_i2c_handle->event != SL_I2C_EVENT_IN_PROGRESS &&
+	    (IS_ENABLED(CONFIG_I2C_TARGET) || i2c->IEN == 0)) {
+		data->transfer_err = sl_i2c_handle->event == SL_I2C_EVENT_COMPLETED ? 0 : -EIO;
 		if (!data->asynchronous) {
 			k_sem_give(&data->transfer_sem);
 		}
 #if defined(CONFIG_I2C_CALLBACK)
 		if (data->callback && !data->callback_invoked) {
-			int err = 0;
-
 			data->callback_invoked = true;
-			if (sl_i2c_handle->event == SL_I2C_EVENT_ARBITRATION_LOST ||
-			    sl_i2c_handle->event == SL_I2C_EVENT_BUS_ERROR ||
-			    sl_i2c_handle->event == SL_I2C_EVENT_INVALID_ADDR) {
-				err = -EIO;
-			}
-			data->callback(dev, err, data->callback_context);
+			data->callback(dev, data->transfer_err, data->callback_context);
 		}
 #endif
 		if (data->last_transfer) {
