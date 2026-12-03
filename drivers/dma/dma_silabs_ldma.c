@@ -354,13 +354,20 @@ static void dma_silabs_irq_handler(const struct device *dev, uint32_t id)
 				relinked = true;
 			}
 
-			/* Is it only an interrupt for the end of a descriptor and not a complete
-			 * transfer.
+			/* The end of the last descriptor ends the transfer. The end of another
+			 * one is the end of a block, which gets a callback only with
+			 * complete_callback_en.
 			 */
-			if (chan->complete_callback_en) {
-				status = DMA_STATUS_BLOCK;
-			} else if (!relinked) {
+			if (!relinked && sl_hal_ldma_transfer_is_done(config->ldma, chnum)) {
+				/* A descriptor that ended after the flag was cleared above set it
+				 * again: the transfer is done, so it gets no callback of its own.
+				 */
+				sl_hal_ldma_clear_interrupts(config->ldma, BIT(chnum));
 				atomic_clear(&chan->busy);
+			} else if (chan->complete_callback_en) {
+				status = DMA_STATUS_BLOCK;
+			} else {
+				continue;
 			}
 
 			if (chan->cb) {
