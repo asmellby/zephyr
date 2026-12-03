@@ -180,16 +180,25 @@ static inline void spi_context_release(struct spi_context *ctx, int status)
 #endif /* CONFIG_SPI_PERIPHERAL */
 
 #ifdef CONFIG_SPI_ASYNC
-	if (!ctx->asynchronous || (status < 0)) {
-		ctx->owner = NULL;
-		k_sem_give(&ctx->lock);
-	}
-#else
-	if ((ctx->config == NULL) || !(ctx->config->operation & SPI_LOCK_ON)) {
-		ctx->owner = NULL;
-		k_sem_give(&ctx->lock);
+	if (ctx->asynchronous) {
+		/* spi_context_complete() releases a transfer that started. */
+		if (status < 0) {
+			ctx->owner = NULL;
+			k_sem_give(&ctx->lock);
+		}
+		return;
 	}
 #endif /* CONFIG_SPI_ASYNC */
+
+	/* SPI_LOCK_ON holds from the first transfer whose configuration the
+	 * driver accepted until spi_release(). A rejected configuration
+	 * leaves ctx->config to an earlier caller.
+	 */
+	if ((ctx->config == NULL) || (ctx->config != ctx->owner) ||
+	    !(ctx->config->operation & SPI_LOCK_ON)) {
+		ctx->owner = NULL;
+		k_sem_give(&ctx->lock);
+	}
 #endif /* CONFIG_MULTITHREADING */
 }
 
