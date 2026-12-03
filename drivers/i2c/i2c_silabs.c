@@ -316,7 +316,18 @@ static int i2c_silabs_transfer_dma(const struct device *dev, struct i2c_msg *msg
 			}
 			k_sem_reset(&data->transfer_sem);
 			if (err < 0) {
-				i2c_silabs_pm_policy_state_lock_put();
+				unsigned int key = irq_lock();
+
+				/* The ISR releases the locks only at the end of the last
+				 * message, and not after a timeout.
+				 */
+				if (!data->pm_lock_done) {
+					k_sem_give(&data->bus_lock);
+					i2c_silabs_pm_policy_state_lock_put();
+					data->pm_lock_done = true;
+				}
+				data->last_transfer = false;
+				irq_unlock(key);
 				break;
 			}
 		}
