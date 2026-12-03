@@ -545,8 +545,17 @@ static int dma_silabs_get_status(const struct device *dev, uint32_t channel,
 		return -EINVAL;
 	}
 
-	status->pending_length = sl_hal_ldma_transfer_remaining_count(config->ldma, channel);
 	status->busy = data->dma_chan_table[channel].busy;
+	/* The count is in units of the running descriptor; with no transfer
+	 * running, the channel registers are not this configuration's.
+	 */
+	if (status->busy) {
+		status->pending_length =
+			sl_hal_ldma_transfer_remaining_count(config->ldma, channel) <<
+			FIELD_GET(_LDMA_CH_CTRL_SIZE_MASK, config->ldma->CH[channel].CTRL);
+	} else {
+		status->pending_length = 0;
+	}
 	status->dir = data->dma_chan_table[channel].dir;
 
 	return 0;
