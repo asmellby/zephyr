@@ -54,10 +54,11 @@ struct i2c_silabs_dev_data {
 	bool last_transfer;                  /* Transfer is the last in the sequence */
 	bool is_10bit_addr;                  /* Indicates if addr is 7-bit or 10-bit */
 	int transfer_err;                    /* Result of the last DMA transfer */
+	struct k_timer timeout_timer;        /* Ends a DMA transfer that hangs */
+	bool transfer_done;                  /* The DMA transfer has ended */
 #if defined CONFIG_I2C_CALLBACK
 	i2c_callback_t callback; /* I2C callback function pointer */
 	void *callback_context;  /* Context for I2C callback */
-	bool callback_invoked;   /* Tracks if callback has been invoked */
 #endif
 	bool pm_lock_done; /* Tracks if PM lock release has occurred */
 };
@@ -218,15 +219,83 @@ static void i2c_silabs_scatter_message(const struct device *dev, struct i2c_msg 
 	}
 }
 
+/* Ends the transfer in progress: as the SiSDK dispatcher does on a bus
+ * error, it stops the interrupts and the DMA and aborts the I2C operation.
+ */
+static void i2c_silabs_abort(const struct device *dev)
+{
+	const struct i2c_silabs_dev_config *config = dev->config;
+	struct i2c_silabs_dev_data *data = dev->data;
+	I2C_TypeDef *i2c = (I2C_TypeDef *)config->peripheral->base;
+
+	sl_hal_i2c_disable_interrupts(i2c, _I2C_IEN_MASK);
+	sl_hal_i2c_clear_interrupts(i2c, _I2C_IF_MASK);
+	if (data->dma_rx.dma_dev) {
+		dma_stop(data->dma_rx.dma_dev, data->dma_rx.dma_channel);
+		dma_stop(data->dma_tx.dma_dev, data->dma_tx.dma_channel);
+	}
+	i2c->CMD = I2C_CMD_ABORT;
+}
+
+/* Releases the bus lock and the power management lock of a transfer, once. */
+static void i2c_silabs_release(struct i2c_silabs_dev_data *data)
+{
+	unsigned int key = irq_lock();
+
+	if (!data->pm_lock_done) {
+		k_sem_give(&data->bus_lock);
+		i2c_silabs_pm_policy_state_lock_put();
+		data->pm_lock_done = true;
+	}
+	irq_unlock(key);
+}
+
+/* Ends a DMA transfer with `err`, from the ISR or from the timeout,
+ * whichever comes first.
+ */
+static void i2c_silabs_complete(const struct device *dev, int err)
+{
+	struct i2c_silabs_dev_data *data = dev->data;
+	unsigned int key = irq_lock();
+	bool first = !data->transfer_done;
+
+	data->transfer_done = true;
+	irq_unlock(key);
+	if (!first) {
+		return;
+	}
+	k_timer_stop(&data->timeout_timer);
+	if (err == -ETIMEDOUT) {
+		i2c_silabs_abort(dev);
+	}
+	data->transfer_err = err;
+	if (err || data->last_transfer) {
+		i2c_silabs_release(data);
+	}
+	if (!data->asynchronous) {
+		k_sem_give(&data->transfer_sem);
+	}
+#if defined(CONFIG_I2C_CALLBACK)
+	else if (data->callback) {
+		data->callback(dev, err, data->callback_context);
+	}
+#endif
+}
+
+/* A DMA transfer that did not end within CONFIG_I2C_SILABS_TIMEOUT (a
+ * target holding SCL low) ends with -ETIMEDOUT.
+ */
+static void i2c_silabs_timeout(struct k_timer *timer)
+{
+	i2c_silabs_complete(k_timer_user_data_get(timer), -ETIMEDOUT);
+}
+
 /* Function to handle DMA transfer */
 static int i2c_silabs_transfer_dma(const struct device *dev, struct i2c_msg *msgs, uint8_t num_msgs,
 				   uint16_t addr, i2c_callback_t cb, void *userdata,
 				   bool asynchronous)
 {
 	struct i2c_silabs_dev_data *data = dev->data;
-#if defined(CONFIG_I2C_CALLBACK)
-	data->callback_invoked = false;
-#endif
 	data->pm_lock_done = false;
 	uint32_t buf_len = 0;
 	uint8_t *buf = NULL;
@@ -260,74 +329,50 @@ static int i2c_silabs_transfer_dma(const struct device *dev, struct i2c_msg *msg
 		}
 		data->last_transfer = (i + msgs_in_transfer) == num_msgs;
 		data->transfer_err = 0;
+		data->transfer_done = false;
+		k_timer_start(&data->timeout_timer, K_MSEC(CONFIG_I2C_SILABS_TIMEOUT), K_NO_WAIT);
 
 		if (msgs_in_transfer == 2) {
-			if (sl_i2c_leader_transfer_non_blocking(&data->i2c_handle, addr, buf,
-								buf_len, msgs[i + 1].buf,
-								msgs[i + 1].len, NULL) != 0) {
-				k_sem_give(&data->bus_lock);
-				i2c_silabs_pm_policy_state_lock_put();
-				return -EIO;
-			}
+			err = sl_i2c_leader_transfer_non_blocking(&data->i2c_handle, addr, buf, buf_len,
+								  msgs[i + 1].buf, msgs[i + 1].len,
+								  NULL);
 		} else if (msgs[i].flags & I2C_MSG_READ) {
 			/* Start DMA receive */
 			if (IS_ENABLED(CONFIG_I2C_TARGET)) {
-				if (sl_i2c_follower_receive_non_blocking(&data->i2c_handle,
-									 msgs[i].buf, msgs[i].len,
-									 NULL) != 0) {
-					k_sem_give(&data->bus_lock);
-					i2c_silabs_pm_policy_state_lock_put();
-					return -EIO;
-				}
+				err = sl_i2c_follower_receive_non_blocking(&data->i2c_handle,
+									   msgs[i].buf, msgs[i].len,
+									   NULL);
 			} else {
-				if (sl_i2c_leader_receive_non_blocking(&data->i2c_handle, addr,
-								       msgs[i].buf, msgs[i].len,
-								       NULL) != 0) {
-					k_sem_give(&data->bus_lock);
-					i2c_silabs_pm_policy_state_lock_put();
-					return -EIO;
-				}
+				err = sl_i2c_leader_receive_non_blocking(&data->i2c_handle, addr,
+									 msgs[i].buf, msgs[i].len,
+									 NULL);
 			}
 		} else {
 			/* Start DMA send */
 			if (IS_ENABLED(CONFIG_I2C_TARGET)) {
-				if (sl_i2c_follower_send_non_blocking(&data->i2c_handle, buf,
-								      buf_len, NULL) != 0) {
-					k_sem_give(&data->bus_lock);
-					i2c_silabs_pm_policy_state_lock_put();
-					return -EIO;
-				}
+				err = sl_i2c_follower_send_non_blocking(&data->i2c_handle, buf,
+									buf_len, NULL);
 			} else {
-				if (sl_i2c_leader_send_non_blocking(&data->i2c_handle, addr, buf,
-								    buf_len, NULL) != 0) {
-					k_sem_give(&data->bus_lock);
-					i2c_silabs_pm_policy_state_lock_put();
-					return -EIO;
-				}
+				err = sl_i2c_leader_send_non_blocking(&data->i2c_handle, addr, buf,
+								      buf_len, NULL);
 			}
+		}
+		if (err) {
+			k_timer_stop(&data->timeout_timer);
+			data->transfer_done = true;
+			k_sem_give(&data->bus_lock);
+			i2c_silabs_pm_policy_state_lock_put();
+			return -EIO;
 		}
 		if (!asynchronous) {
 			/* Wait for DMA transfer to complete */
-			if (k_sem_take(&data->transfer_sem, K_MSEC(CONFIG_I2C_SILABS_TIMEOUT))) {
-				err = -ETIMEDOUT;
-			}
-			if (data->i2c_handle.state == SL_I2C_STATE_ERROR || data->transfer_err) {
+			k_sem_take(&data->transfer_sem, K_FOREVER);
+			err = data->transfer_err;
+			if (!err && data->i2c_handle.state == SL_I2C_STATE_ERROR) {
 				err = -EIO;
+				i2c_silabs_release(data);
 			}
-			k_sem_reset(&data->transfer_sem);
-			if (err < 0) {
-				unsigned int key = irq_lock();
-
-				/* The ISR releases the locks only at the end of the last
-				 * message, and not after a timeout.
-				 */
-				if (!data->pm_lock_done) {
-					k_sem_give(&data->bus_lock);
-					i2c_silabs_pm_policy_state_lock_put();
-					data->pm_lock_done = true;
-				}
-				data->last_transfer = false;
-				irq_unlock(key);
+			if (err) {
 				break;
 			}
 		}
@@ -563,6 +608,9 @@ static int i2c_silabs_dev_init(const struct device *dev)
 	uint32_t bitrate_cfg;
 	int ret;
 
+	k_timer_init(&data->timeout_timer, i2c_silabs_timeout, NULL);
+	k_timer_user_data_set(&data->timeout_timer, (void *)dev);
+
 	/* Enable clock */
 	ret = clock_control_on(config->clock, (clock_control_subsys_t)&config->clock_cfg);
 	if (ret < 0 && ret != -EALREADY) {
@@ -625,26 +673,7 @@ void i2c_silabs_isr_handler(const struct device *dev)
 	 */
 	if (sl_i2c_handle->event != SL_I2C_EVENT_IN_PROGRESS &&
 	    (IS_ENABLED(CONFIG_I2C_TARGET) || i2c->IEN == 0)) {
-		data->transfer_err = sl_i2c_handle->event == SL_I2C_EVENT_COMPLETED ? 0 : -EIO;
-		if (!data->asynchronous) {
-			k_sem_give(&data->transfer_sem);
-		}
-#if defined(CONFIG_I2C_CALLBACK)
-		if (data->callback && !data->callback_invoked) {
-			data->callback_invoked = true;
-			data->callback(dev, data->transfer_err, data->callback_context);
-		}
-#endif
-		if (data->last_transfer) {
-			/* Release the bus lock semaphore */
-			k_sem_give(&data->bus_lock);
-
-			if (!data->pm_lock_done) {
-				/* Release the power management policy state lock */
-				i2c_silabs_pm_policy_state_lock_put();
-				data->pm_lock_done = true;
-			}
-		}
+		i2c_silabs_complete(dev, sl_i2c_handle->event == SL_I2C_EVENT_COMPLETED ? 0 : -EIO);
 	}
 }
 
