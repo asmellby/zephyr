@@ -139,6 +139,13 @@ static int dma_silabs_block_to_descriptor(struct dma_config *config,
 	src_size = config->source_data_size;
 	desc->xfer.size = LOG2(src_size);
 
+	/* The LDMA moves whole units: a remainder would be rounded up to one
+	 * more unit, past block_size.
+	 */
+	if (block->block_size % src_size) {
+		return -EINVAL;
+	}
+
 	if (loc_offset) {
 		rem_bsize = block->block_size - loc_offset * config->source_data_size;
 	} else {
