@@ -1237,6 +1237,10 @@ static int eusart_configure(const struct device *dev, const struct uart_config *
 		return -EINVAL;
 	}
 
+	if (cfg->data_bits < UART_CFG_DATA_BITS_7) {
+		return -ENOSYS;
+	}
+
 	if (cfg->flow_ctrl == UART_CFG_FLOW_CTRL_DTR_DSR ||
 	    cfg->flow_ctrl == UART_CFG_FLOW_CTRL_RS485) {
 		return -ENOSYS;

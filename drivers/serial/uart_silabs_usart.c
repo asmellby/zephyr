@@ -975,6 +975,10 @@ static inline USART_Databits_TypeDef uart_silabs_cfg2ll_databits(
 	enum uart_config_data_bits db)
 {
 	switch (db) {
+	case UART_CFG_DATA_BITS_5:
+		return usartDatabits5;
+	case UART_CFG_DATA_BITS_6:
+		return usartDatabits6;
 	case UART_CFG_DATA_BITS_7:
 		return usartDatabits7;
 	case UART_CFG_DATA_BITS_9:
