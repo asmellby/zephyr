@@ -95,6 +95,19 @@ static int dma_silabs_get_blocksize(uint32_t src_blen, uint32_t dst_blen, uint32
 	return -EINVAL;
 }
 
+/* How far the descriptor `offset` units into a block starts from the block's address. */
+static int32_t dma_silabs_split_step(uint16_t addr_adj, int offset, uint32_t size)
+{
+	switch (addr_adj) {
+	case DMA_ADDR_ADJ_INCREMENT:
+		return offset * size;
+	case DMA_ADDR_ADJ_DECREMENT:
+		return -(int32_t)(offset * size);
+	default:
+		return 0;
+	}
+}
+
 static int dma_silabs_block_to_descriptor(struct dma_config *config,
 					  struct dma_silabs_channel *chan_conf,
 					  struct dma_block_config *block,
@@ -235,8 +248,12 @@ static int dma_silabs_block_to_descriptor(struct dma_config *config,
 		LOG_WRN("dest_buffer address is null.");
 	}
 
-	desc->xfer.src_addr = block->source_address + loc_offset * config->source_data_size;
-	desc->xfer.dst_addr = block->dest_address + loc_offset * config->dest_data_size;
+	desc->xfer.src_addr = block->source_address +
+			      dma_silabs_split_step(block->source_addr_adj, loc_offset,
+						    config->source_data_size);
+	desc->xfer.dst_addr = block->dest_address +
+			      dma_silabs_split_step(block->dest_addr_adj, loc_offset,
+						    config->dest_data_size);
 
 	return 0;
 }
