@@ -91,9 +91,7 @@ static int counter_silabs_timer_reset(const struct device *dev)
 {
 	const struct counter_silabs_timer_config *config = dev->config;
 
-	if (is_counter_running(dev)) {
-		sl_hal_timer_set_counter(config->timer, 0);
-	}
+	sl_hal_timer_set_counter(config->timer, 0);
 
 	return 0;
 }
