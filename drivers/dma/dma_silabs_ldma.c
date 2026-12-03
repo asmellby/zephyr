@@ -132,7 +132,9 @@ static int dma_silabs_block_to_descriptor(struct dma_config *config,
 		return -ENOTSUP;
 	}
 
-	if (config->source_data_size < 1 || config->source_data_size > 4) {
+	/* The LDMA moves BYTE, HALFWORD and WORD units only. */
+	if (config->source_data_size != 1 && config->source_data_size != 2 &&
+	    config->source_data_size != 4) {
 		return -ENOTSUP;
 	}
 
