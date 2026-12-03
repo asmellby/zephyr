@@ -110,6 +110,11 @@ static int dma_silabs_block_to_descriptor(struct dma_config *config,
 		return -ENOTSUP;
 	}
 
+	/* A descriptor moves at least one unit: XFERCNT holds the count minus one. */
+	if (block->block_size == 0) {
+		return -EINVAL;
+	}
+
 	if ((block->source_gather_en || block->dest_scatter_en) && config->block_count == 1) {
 		LOG_WRN("DMA scatter_gather enabled but there is only one descriptor "
 			"configured");
