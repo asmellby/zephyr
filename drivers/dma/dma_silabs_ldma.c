@@ -227,12 +227,15 @@ static int dma_silabs_block_to_descriptor(struct dma_config *config,
 	return 0;
 }
 
+/* Frees the descriptor list at *list and sets *list to NULL. */
 static int dma_silabs_release_descriptor(struct dma_silabs_data *data,
-					 sl_hal_ldma_descriptor_t *desc)
+					 sl_hal_ldma_descriptor_t **list)
 {
+	sl_hal_ldma_descriptor_t *desc = *list;
 	sl_hal_ldma_descriptor_t *head_desc, *next_desc;
 	int ret;
 
+	*list = NULL;
 	head_desc = desc;
 	while (desc) {
 		next_desc = SL_HAL_LDMA_DESCRIPTOR_LINKABS_LINKADDR_TO_ADDR(desc->xfer.link_addr);
@@ -302,7 +305,7 @@ static int dma_silabs_configure_descriptor(struct dma_config *config, struct dma
 	return 0;
 err:
 	/* Free all eventually allocated descriptor */
-	dma_silabs_release_descriptor(data, chan_conf->desc);
+	dma_silabs_release_descriptor(data, &chan_conf->desc);
 
 	return ret;
 }
@@ -386,8 +389,11 @@ static int dma_silabs_configure(const struct device *dev, uint32_t channel,
 		return -EBUSY;
 	}
 
-	/* Release previously owned descriptor for this channel*/
-	ret = dma_silabs_release_descriptor(data, chan_conf->desc);
+	/* Release previously owned descriptor for this channel. The channel is
+	 * configured again only if this configuration succeeds.
+	 */
+	atomic_clear_bit(data->dma_ctx.atomic, channel);
+	ret = dma_silabs_release_descriptor(data, &chan_conf->desc);
 	if (ret) {
 		return ret;
 	}
@@ -479,6 +485,10 @@ static int dma_silabs_start(const struct device *dev, uint32_t channel)
 	struct dma_silabs_channel *chan = &data->dma_chan_table[channel];
 
 	if (channel >= data->dma_ctx.dma_channels) {
+		return -EINVAL;
+	}
+
+	if (!atomic_test_bit(data->dma_ctx.atomic, channel)) {
 		return -EINVAL;
 	}
 
