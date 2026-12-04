@@ -1,0 +1,14 @@
+common:
+  tags:
+    - drivers
+    - spi
+  harness: ztest
+  integration_platforms:
+    - native_sim
+tests:
+  drivers.spi.spi_context:
+    extra_configs:
+      - CONFIG_SPI_ASYNC=y
+  drivers.spi.spi_context.no_async:
+    extra_configs:
+      - CONFIG_SPI_ASYNC=n
