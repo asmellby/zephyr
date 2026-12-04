@@ -35,6 +35,7 @@ struct counter_silabs_timer_config {
 struct counter_silabs_timer_data {
 	struct counter_top_cfg top;
 	struct counter_alarm_cfg *alarms;
+	uint32_t guard_period;
 };
 
 /* Helper func */
@@ -54,6 +55,12 @@ static inline uint32_t get_IEN_flag(uint8_t chan_id)
 static inline uint32_t get_IF_flag(uint8_t chan_id)
 {
 	return BIT(_TIMER_IF_CC0_SHIFT + chan_id);
+}
+
+/* Ticks from 'from' to 'to' on a counter with top + 1 values. */
+static inline uint32_t ticks_between(uint32_t from, uint32_t to, uint32_t top)
+{
+	return (to >= from) ? to - from : top - from + to + 1;
 }
 
 /* Driver APIs */
@@ -182,8 +189,9 @@ static int counter_silabs_timer_set_alarm(const struct device *dev, uint8_t chan
 {
 	struct counter_silabs_timer_data *data = dev->data;
 	const struct counter_silabs_timer_config *config = dev->config;
-
+	bool absolute = alarm_cfg->flags & COUNTER_ALARM_CFG_ABSOLUTE;
 	uint32_t top_val = sl_hal_timer_get_top(config->timer);
+	uint32_t start, now, elapsed, compare, late;
 
 	if (chan_id >= config->info.channels) {
 		return -EINVAL;
@@ -191,29 +199,87 @@ static int counter_silabs_timer_set_alarm(const struct device *dev, uint8_t chan
 	if (alarm_cfg->ticks > top_val) {
 		return -EINVAL;
 	}
-	/* Cancel current channel alarm */
+	if (config->timer->IEN & get_IEN_flag(chan_id)) {
+		return -EBUSY;
+	}
+	/* Clear the compare flag of an earlier match */
 	counter_silabs_timer_cancel_alarm(dev, chan_id);
 
-	if (alarm_cfg->flags & COUNTER_ALARM_CFG_ABSOLUTE) {
-		/* Absolute */
-		sl_hal_timer_channel_set_compare(config->timer, chan_id,
-						alarm_cfg->ticks);
+	start = sl_hal_timer_get_counter(config->timer);
+	if (absolute) {
+		compare = alarm_cfg->ticks;
+	} else if (alarm_cfg->ticks <= top_val - start) {
+		compare = start + alarm_cfg->ticks;
 	} else {
-		/* Relative */
-		uint32_t now_ticks = sl_hal_timer_get_counter(config->timer);
-
-		sl_hal_timer_channel_set_compare(config->timer, chan_id,
-						(now_ticks + alarm_cfg->ticks) % top_val);
+		compare = alarm_cfg->ticks - (top_val - start) - 1;
 	}
 
-	/* Update alarm metadata */
 	data->alarms[chan_id].ticks = alarm_cfg->ticks;
 	data->alarms[chan_id].callback = alarm_cfg->callback;
 	data->alarms[chan_id].user_data = alarm_cfg->user_data;
 	data->alarms[chan_id].flags = alarm_cfg->flags;
 
-	/* Re-enable interrupt channel */
+	/* Drop a match of the compare value before this one. A match of this
+	 * one that the clear drops is found below.
+	 */
+	sl_hal_timer_channel_set_compare(config->timer, chan_id, compare);
+	sl_hal_timer_wait_sync(config->timer);
+	sl_hal_timer_clear_interrupts(config->timer, get_IF_flag(chan_id));
 	sl_hal_timer_enable_interrupts(config->timer, get_IEN_flag(chan_id));
+
+	/* The compare flag comes as the counter leaves the compare value, so a
+	 * compare value the counter left before this point comes only after
+	 * the counter wraps.
+	 */
+	now = sl_hal_timer_get_counter(config->timer);
+	elapsed = ticks_between(start, now, top_val);
+
+	if (!absolute) {
+		if (alarm_cfg->ticks < elapsed) {
+			sl_hal_timer_set_interrupts(config->timer, get_IF_flag(chan_id));
+		}
+		return 0;
+	}
+
+	/* An absolute alarm is late when the counter passed it within the
+	 * guard period, or while the alarm was set.
+	 */
+	late = ticks_between(compare, now, top_val);
+
+	if (late < data->guard_period || (late != 0 && late <= elapsed)) {
+		if (alarm_cfg->flags & COUNTER_ALARM_CFG_EXPIRE_WHEN_LATE) {
+			sl_hal_timer_set_interrupts(config->timer, get_IF_flag(chan_id));
+		} else {
+			counter_silabs_timer_cancel_alarm(dev, chan_id);
+		}
+		return -ETIME;
+	}
+
+	return 0;
+}
+
+static uint32_t counter_silabs_timer_get_guard_period(const struct device *dev, uint32_t flags)
+{
+	struct counter_silabs_timer_data *data = dev->data;
+
+	ARG_UNUSED(flags);
+
+	return data->guard_period;
+}
+
+static int counter_silabs_timer_set_guard_period(const struct device *dev, uint32_t ticks,
+						 uint32_t flags)
+{
+	struct counter_silabs_timer_data *data = dev->data;
+	const struct counter_silabs_timer_config *config = dev->config;
+
+	ARG_UNUSED(flags);
+
+	if (ticks > sl_hal_timer_get_top(config->timer)) {
+		return -EINVAL;
+	}
+
+	data->guard_period = ticks;
 
 	return 0;
 }
@@ -243,10 +309,7 @@ static void counter_silabs_timer_isr(const struct device *dev)
 {
 	struct counter_silabs_timer_data *data = dev->data;
 	const struct counter_silabs_timer_config *config = dev->config;
-	uint32_t now_ticks;
 	uint32_t pendings = sl_hal_timer_get_enabled_pending_interrupts(config->timer);
-
-	counter_silabs_timer_get_value(dev, &now_ticks);
 
 	/* Handle top timer expired */
 	if (pendings & TIMER_IF_OF) {
@@ -259,12 +322,15 @@ static void counter_silabs_timer_isr(const struct device *dev)
 	for (uint8_t idx = 0; idx < config->info.channels; idx++) {
 		/* Check which channel is fired */
 		if (pendings & get_IF_flag(idx)) {
+			/* The callback gets the counter value of the match */
+			uint32_t ticks = sl_hal_timer_channel_get_compare(config->timer, idx);
+
 			/* Alarm fire only one time, not repeated */
 			counter_silabs_timer_cancel_alarm(dev, idx);
 
 			if (data->alarms[idx].callback) {
-				data->alarms[idx].callback(dev, idx, now_ticks,
-								data->alarms[idx].user_data);
+				data->alarms[idx].callback(dev, idx, ticks,
+							   data->alarms[idx].user_data);
 			}
 		}
 	}
@@ -279,6 +345,8 @@ static DEVICE_API(counter, counter_silabs_timer_driver_api) = {
 	.set_alarm = counter_silabs_timer_set_alarm,
 	.cancel_alarm = counter_silabs_timer_cancel_alarm,
 	.set_top_value = counter_silabs_timer_set_top_value,
+	.get_guard_period = counter_silabs_timer_get_guard_period,
+	.set_guard_period = counter_silabs_timer_set_guard_period,
 	.get_pending_int = counter_silabs_timer_get_pending_int,
 	.get_top_value = counter_silabs_timer_get_top_value,
 	.get_freq = counter_silabs_timer_get_freq,
