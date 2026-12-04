@@ -134,14 +134,13 @@ static int counter_silabs_timer_set_top_value(const struct device *dev,
 {
 	struct counter_silabs_timer_data *data = dev->data;
 	const struct counter_silabs_timer_config *config = dev->config;
+	int err = 0;
 
 	for (int i = 0; i < config->info.channels; i++) {
 		if (config->timer->IEN & get_IEN_flag(i)) {
 			return -EBUSY;
 		}
 	}
-
-	uint32_t now_ticks = sl_hal_timer_get_counter(config->timer);
 
 	data->top.ticks = cfg->ticks;
 	data->top.callback = cfg->callback;
@@ -150,23 +149,21 @@ static int counter_silabs_timer_set_top_value(const struct device *dev,
 
 	sl_hal_timer_set_top(config->timer, cfg->ticks);
 
-	if (!(cfg->flags & COUNTER_TOP_CFG_DONT_RESET) &&
-		!(cfg->flags & COUNTER_TOP_CFG_RESET_WHEN_LATE)) {
+	if (!(cfg->flags & COUNTER_TOP_CFG_DONT_RESET)) {
 		sl_hal_timer_set_counter(config->timer, 0);
-	} else {
-		if ((cfg->flags & COUNTER_TOP_CFG_DONT_RESET) &&
-					(now_ticks > cfg->ticks)) {
-			return -ETIME;
-		}
-		if ((cfg->flags & COUNTER_TOP_CFG_RESET_WHEN_LATE) &&
-					(now_ticks > cfg->ticks)) {
+	} else if (sl_hal_timer_get_counter(config->timer) > cfg->ticks) {
+		/* Late: read after the write, as the counter can pass the new
+		 * top before it is set. It then counts on to its end.
+		 */
+		if (cfg->flags & COUNTER_TOP_CFG_RESET_WHEN_LATE) {
 			sl_hal_timer_set_counter(config->timer, 0);
 		}
+		err = -ETIME;
 	}
 
 	sl_hal_timer_enable_interrupts(config->timer, TIMER_IF_OF);
 
-	return 0;
+	return err;
 }
 
 static int counter_silabs_timer_cancel_alarm(const struct device *dev, uint8_t chan_id)
